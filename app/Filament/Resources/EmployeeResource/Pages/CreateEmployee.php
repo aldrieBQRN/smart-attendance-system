@@ -4,46 +4,59 @@ namespace App\Filament\Resources\EmployeeResource\Pages;
 
 use App\Filament\Resources\EmployeeResource;
 use Filament\Resources\Pages\CreateRecord;
+use App\Models\User;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
-use App\Mail\WelcomeEmployeeMail;
-use Filament\Notifications\Notification;
 use Illuminate\Support\Str;
-use Illuminate\Support\Facades\Hash; // <--- ADD THIS LINE
+use Spatie\Permission\Models\Role;
+use Filament\Notifications\Notification;
 
 class CreateEmployee extends CreateRecord
 {
     protected static string $resource = EmployeeResource::class;
 
-    protected function getRedirectUrl(): string
-    {
-        return $this->getResource()::getUrl('index');
-    }
-
     protected function afterCreate(): void
     {
         $employee = $this->record;
 
-        if ($employee->email) {
-            $tempPassword = Str::random(8);
+        if (!$employee->email) return;
 
-            // Use updateOrCreate to ensure the password is SET to the temp one
-            $user = \App\Models\User::updateOrCreate(
-                ['email' => $employee->email],
-                [
-                    'name' => $employee->first_name . ' ' . $employee->last_name,
-                    'password' => Hash::make($tempPassword),
-                ]
-            );
+        $tempPassword = Str::random(8);
 
-            $employee->update(['user_id' => $user->id]);
+        // This prevents the "UniqueConstraintViolationException"
+        $user = User::updateOrCreate(
+            ['email' => $employee->email],
+            [
+                'name' => $employee->first_name . ' ' . $employee->last_name,
+                'password' => Hash::make($tempPassword),
+            ]
+        );
 
-            Mail::to($employee->email)->send(new WelcomeEmployeeMail($employee, $tempPassword));
+        $role = Role::firstOrCreate(['name' => 'employee', 'guard_name' => 'web']);
+        $user->assignRole($role);
+
+        $employee->update(['user_id' => $user->id]);
+
+        try {
+            // Send email only once
+            Mail::to($user->email)->send(new \App\Mail\EmployeeCredentialsMail(
+                $employee->first_name,
+                $employee->email,
+                $tempPassword
+            ));
 
             Notification::make()
-                ->title('Welcome Email Sent')
-                ->body("Login credentials sent to {$employee->email}")
+                ->title('Credentials Sent')
+                ->body("Account created and login details emailed to {$employee->email}.")
                 ->success()
                 ->send();
+        } catch (\Exception $e) {
+            Notification::make()->title('Email Failed')->danger()->send();
         }
+    }
+
+    protected function getRedirectUrl(): string
+    {
+        return $this->getResource()::getUrl('index');
     }
 }

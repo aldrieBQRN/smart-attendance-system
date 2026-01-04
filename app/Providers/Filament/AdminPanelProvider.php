@@ -18,7 +18,10 @@ use Illuminate\Session\Middleware\AuthenticateSession;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 use BezhanSalleh\FilamentShield\FilamentShieldPlugin;
-use Filament\Navigation\NavigationItem; // 1. Import NavigationItem
+use Filament\Navigation\NavigationItem;
+use App\Filament\Pages\Auth\EditProfile;
+use App\Http\Responses\LoginResponse;
+use Filament\Http\Responses\Auth\Contracts\LoginResponse as LoginResponseContract;
 
 class AdminPanelProvider extends PanelProvider
 {
@@ -28,18 +31,16 @@ class AdminPanelProvider extends PanelProvider
             ->default()
             ->id('admin')
             ->path('admin')
-            ->login()
 
-            // 2. ADD THE SCANNER LINK HERE
+            ->profile(EditProfile::class)
+            // Custom Navigation for QR Scanner
             ->navigationItems([
                 NavigationItem::make('Open Scanner')
-                    ->url('/scan', shouldOpenInNewTab: true) // Opens in a new tab
+                    ->url('/scan', shouldOpenInNewTab: true)
                     ->icon('heroicon-o-qr-code')
-                    ->group('Attendance Management') // Groups it nicely in the sidebar
+                    ->group('Attendance Management')
                     ->sort(1),
             ])
-            // -----------------------------
-
             ->colors([
                 'primary' => Color::Amber,
             ])
@@ -50,8 +51,9 @@ class AdminPanelProvider extends PanelProvider
             ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\\Filament\\Widgets')
             ->widgets([
-                Widgets\AccountWidget::class,
-                Widgets\FilamentInfoWidget::class,
+                // KEEP THIS EMPTY.
+                // We rely on auto-discovery so Filament respects the "sort" properties
+                // inside your widget files. Listing them here causes double-loading.
             ])
             ->middleware([
                 EncryptCookies::class,
@@ -71,5 +73,12 @@ class AdminPanelProvider extends PanelProvider
             ->plugins([
                 FilamentShieldPlugin::make()
             ]);
+    }
+
+    // FIX: Register the LoginResponse singleton here, not in the panel chain
+    public function register(): void
+    {
+        parent::register();
+        $this->app->singleton(LoginResponseContract::class, LoginResponse::class);
     }
 }

@@ -3,98 +3,112 @@
 use Illuminate\Support\Facades\Route;
 use App\Livewire\AttendanceScanner;
 use App\Models\Employee;
-use Illuminate\Support\Facades\Auth; // Import Auth
-use Illuminate\Http\Request;         // Import Request
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
+use App\Http\Controllers\Employee\PortalController;
 
-// --- 1. GLOBAL REDIRECTS ---
-// Fix "Route [login] not defined" by sending guests to Admin Login
+// --- 1. GLOBAL & AUTH ROUTES ---
+
+// Show enhanced custom login page
 Route::get('/login', function () {
-    return redirect('/admin/login');
+    if (Auth::check()) {
+        /** @var \App\Models\User $user */
+        $user = Auth::user();
+        return $user->hasRole('employee')
+            ? redirect()->route('portal.dashboard')
+            : redirect('/admin');
+    }
+    return view('auth.login');
 })->name('login');
+
+// Redirect Filament login to custom login
+Route::get('/admin/login', function () {
+    return redirect()->route('login');
+});
 
 Route::get('/', function () {
     return view('welcome');
 });
 
-// --- 2. ADMIN & SECURITY ROUTES ---
-// Protect the scanner: Only Security Guards or Super Admins can see it
-Route::middleware(['auth', 'role:Security Guard|super_admin'])->group(function () {
-    Route::get('/scan', AttendanceScanner::class);
-});
-
-// Print ID Card Route (Admin Feature)
-Route::get('/admin/employee/{id}/print', function ($id) {
-    $employee = Employee::findOrFail($id);
-    return view('pdf.id-card', compact('employee'));
-})->name('employee.print');
-
-
-// --- 3. EMPLOYEE PORTAL ROUTES (New) ---
-
-// A. Employee Login Page
-Route::get('/portal/login', function () {
-    // If already logged in, go straight to dashboard
-    if (Auth::check()) {
-        return redirect()->route('portal.dashboard');
-    }
-    return view('portal.login');
-})->name('portal.login');
-
-// B. Handle Login Logic (POST request)
+// Authentication Logic
 Route::post('/portal/authenticate', function (Request $request) {
     $credentials = $request->validate([
         'email' => ['required', 'email'],
         'password' => ['required'],
     ]);
 
-    if (Auth::attempt($credentials)) {
+    if (Auth::attempt($credentials, $request->filled('remember'))) {
         $request->session()->regenerate();
-        return redirect()->intended('/portal/dashboard');
-    }
 
-    return back()->withErrors([
-        'email' => 'The provided credentials do not match our records.',
-    ]);
-})->name('portal.authenticate');
-
-// C. Protected Portal Routes (Dashboard & Logout)
-Route::middleware(['auth'])->group(function () {
-
-    Route::get('/portal/dashboard', function () {
         /** @var \App\Models\User $user */
         $user = Auth::user();
 
-        // We use .with('leaveRequests') to grab the data from the other table
-        $employee = Employee::where('user_id', $user->id)
-            ->with('leaveRequests')
-            ->first();
-
-        if (!$employee) {
-            Auth::logout();
-            return redirect('/portal/login');
+        // Redirect based on role
+        if ($user->hasRole('employee')) {
+            return redirect()->route('portal.dashboard');
         }
 
-        return view('portal.dashboard', compact('employee'));
-    })->name('portal.dashboard');
+        return redirect()->intended('/admin');
+    }
 
-    // Logout Action
+    return back()->withErrors(['email' => 'Invalid credentials.']);
+})->name('portal.authenticate');
+
+
+// --- 2. ADMIN & SECURITY ROUTES ---
+Route::middleware(['auth', 'role:Security Guard|super_admin'])->group(function () {
+    Route::get('/scan', AttendanceScanner::class);
+});
+
+// Print ID Card Route
+Route::get('/employee/{id}/print', function ($id) {
+    $employee = Employee::findOrFail($id);
+    return view('pdf.id-card', compact('employee'));
+})->name('employee.print');
+
+
+// --- 3. EMPLOYEE PORTAL ROUTES ---
+Route::middleware(['auth'])->group(function () {
+
+    // Main Dashboard
+    Route::get('/portal/dashboard', [PortalController::class, 'index'])->name('portal.dashboard');
+
+    // Secure Logout - Prevents 419 errors
     Route::post('/portal/logout', function (Request $request) {
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
-        return redirect('/portal/login');
+        return redirect()->route('login');
     })->name('portal.logout');
 
-    // Handle Leave Request Submission
-    Route::post('/portal/leave', function (\Illuminate\Http\Request $request) {
+    // Handle Password Update
+    Route::post('/portal/password-update', function (Request $request) {
+        $request->validate([
+            'current_password' => ['required', 'current_password'],
+            'password' => ['required', 'min:8', 'confirmed'],
+        ]);
+
+        /** @var \App\Models\User $user */
         $user = Auth::user();
-        $employee = Employee::where('user_id', $user->id)->first();
+        $user->update([
+            'password' => Hash::make($request->password),
+        ]);
+
+        return back()->with('success', 'Password updated successfully!');
+    })->name('portal.password.update');
+
+    // Handle Leave Request Submission
+    Route::post('/portal/leave', function (Request $request) {
+        /** @var \App\Models\User $user */
+        $user = Auth::user();
+        $employee = Employee::where('user_id', $user->id)->firstOrFail();
 
         \App\Models\LeaveRequest::create([
             'employee_id' => $employee->id,
             'type'        => $request->leave_type,
-            'starts_at'   => $request->start_date, // Change start_date to starts_at
-            'ends_at'     => $request->end_date,   // Change end_date to ends_at
+            'starts_at'   => $request->start_date,
+            'ends_at'     => $request->end_date,
             'reason'      => $request->reason,
             'status'      => 'pending',
         ]);

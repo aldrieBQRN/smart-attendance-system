@@ -5,7 +5,7 @@ namespace App\Services;
 use App\Models\Employee;
 use App\Models\Attendance;
 use App\Models\Payroll;
-use App\Models\LeaveRequest; // 1. Import the LeaveRequest model
+use App\Models\LeaveRequest;
 use Carbon\Carbon;
 
 class PayrollService
@@ -16,38 +16,48 @@ class PayrollService
         $generatedCount = 0;
 
         foreach ($employees as $employee) {
-            // 2. Count actual physical attendance (completed shifts)
+            // 1. Count actual physical attendance
             $daysPresent = Attendance::where('employee_id', $employee->id)
                 ->whereBetween('date', [$startDate, $endDate])
-                ->whereNotNull('time_out')
+                ->whereNotNull('time_out') // Only count completed shifts
                 ->count();
 
-            // 3. Count approved leave days within this period
-            // We assume all approved leaves in this system are "Paid Leaves"
-            $paidLeaves = LeaveRequest::where('employee_id', $employee->id)
+            // 2. Count approved leave DAYS (Fixing the count bug)
+            $leaveRecords = LeaveRequest::where('employee_id', $employee->id)
                 ->where('status', 'approved')
                 ->where(function ($query) use ($startDate, $endDate) {
                     $query->whereBetween('starts_at', [$startDate, $endDate])
                         ->orWhereBetween('ends_at', [$startDate, $endDate]);
                 })
-                ->count();
+                ->get(); // Get records instead of just counting rows
 
-            // 4. Calculate Total Billable Days
-            $totalDaysWorked = $daysPresent + $paidLeaves;
+            $paidLeaveDays = 0;
+            foreach ($leaveRecords as $leave) {
+                // Calculate duration of each leave request
+                $start = Carbon::parse($leave->starts_at);
+                $end = Carbon::parse($leave->ends_at);
 
-            // 5. Calculate Earnings
-            $dailyRate = $employee->basic_salary / 22;
+                // Add +1 because Jan 1 to Jan 1 is 1 day, not 0
+                $paidLeaveDays += $start->diffInDays($end) + 1;
+            }
+
+            // 3. Calculate Total Billable Days
+            $totalDaysWorked = $daysPresent + $paidLeaveDays;
+
+            // 4. Calculate Earnings (Using daily_rate as primary)
+            // If you don't have basic_salary in DB, this prevents errors
+            $dailyRate = $employee->daily_rate ?? ($employee->basic_salary / 22 ?? 500);
             $grossSalary = $totalDaysWorked * $dailyRate;
 
-            // 6. Calculate Deductions
+            // 5. Calculate Deductions
             $tax = ($grossSalary > 10000) ? $grossSalary * 0.10 : 0;
             $sss = ($totalDaysWorked > 0) ? 500 : 0;
             $totalDeductions = $tax + $sss;
 
-            // 7. Final Net Pay (Ensuring no negative values)
+            // 6. Final Net Pay
             $netSalary = max(0, $grossSalary - $totalDeductions);
 
-            // 8. Save or Update the Record
+            // 7. Save or Update
             if ($totalDaysWorked > 0) {
                 Payroll::updateOrCreate(
                     [

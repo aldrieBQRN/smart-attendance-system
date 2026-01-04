@@ -4,7 +4,7 @@ namespace App\Filament\Resources\PayrollResource\Pages;
 
 use App\Filament\Resources\PayrollResource;
 use App\Services\PayrollService;
-use Filament\Actions; // Correct import for v3 Page Actions
+use Filament\Actions;
 use Filament\Forms\Components\DatePicker;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
@@ -15,10 +15,12 @@ class ListPayrolls extends ListRecords
 {
     protected static string $resource = PayrollResource::class;
 
+    // getHeaderWidgets() is REMOVED. No more stats widget at the top.
+
     protected function getHeaderActions(): array
     {
         return [
-            Actions\Action::make('generate_payroll') // Using the correct Actions namespace
+            Actions\Action::make('generate_payroll')
                 ->label('Run Payroll')
                 ->icon('heroicon-o-currency-dollar')
                 ->color('success')
@@ -27,7 +29,7 @@ class ListPayrolls extends ListRecords
                     DatePicker::make('end_date')->required(),
                 ])
                 ->action(function (array $data) {
-                    $service = new PayrollService();
+                    $service = new \App\Services\PayrollService();
                     $count = $service->generate($data['start_date'], $data['end_date']);
 
                     Notification::make()
@@ -36,6 +38,7 @@ class ListPayrolls extends ListRecords
                         ->success()
                         ->send();
                 }),
+
             Actions\Action::make('export_excel')
                 ->label('Export to Excel')
                 ->icon('heroicon-o-table-cells')
@@ -51,7 +54,8 @@ class ListPayrolls extends ListRecords
                     );
                 }),
 
-            Actions\CreateAction::make(),
+            Actions\CreateAction::make()
+                ->label('New payroll'),
         ];
     }
 }

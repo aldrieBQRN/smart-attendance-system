@@ -2,46 +2,54 @@
 
 namespace App\Models;
 
-// use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Filament\Models\Contracts\FilamentUser;
+use Filament\Panel;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
-use Laravel\Sanctum\HasApiTokens; // <--- Correct spelling is 'Sanctum'
+use Laravel\Sanctum\HasApiTokens;
 use Spatie\Permission\Traits\HasRoles;
 
-class User extends Authenticatable
+class User extends Authenticatable implements FilamentUser
 {
     use HasApiTokens, HasFactory, Notifiable;
-    use HasRoles;
+    use HasRoles; // Required for $user->hasRole() to work
 
-    /**
-     * The attributes that are mass assignable.
-     *
-     * @var array<int, string>
-     */
     protected $fillable = [
         'name',
         'email',
         'password',
     ];
 
-    /**
-     * The attributes that should be hidden for serialization.
-     *
-     * @var array<int, string>
-     */
     protected $hidden = [
         'password',
         'remember_token',
     ];
 
-    /**
-     * The attributes that should be cast.
-     *
-     * @var array<string, string>
-     */
     protected $casts = [
         'email_verified_at' => 'datetime',
-        'password' => 'hashed',
+        // IMPORTANT: We removed 'password' => 'hashed' to prevent "Double Hashing"
+        // which was causing your "Credentials do not match" error.
     ];
+
+    /**
+     * This method controls who can "Enter" the door of each panel.
+     */
+    public function canAccessPanel(Panel $panel): bool
+    {
+        // 1. Admin Panel Gate (The main login door)
+        if ($panel->getId() === 'admin') {
+            // We MUST allow 'employee' here.
+            // If we return false for employees, they get kicked out before redirecting.
+            return $this->hasRole(['super_admin', 'hr_manager', 'employee']);
+        }
+
+        // 2. Employee Panel Gate
+        if ($panel->getId() === 'employee') {
+            // Only employees (and admins for testing) can enter this specific area.
+            return $this->hasRole(['employee', 'super_admin', 'hr_manager']);
+        }
+
+        return false;
+    }
 }
